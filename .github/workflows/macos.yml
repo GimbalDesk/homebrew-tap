@@ -3,10 +3,15 @@ name: macOS GUI bottles
 on:
   pull_request:
   push:
+    branches: [master]
     paths:
       - Formula/open-360-link.rb
       - .github/workflows/macos.yml
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -17,6 +22,8 @@ env:
 
 jobs:
   build:
+    outputs:
+      stable: ${{ steps.source.outputs.stable }}
     strategy:
       fail-fast: false
       matrix:
@@ -25,6 +32,12 @@ jobs:
     steps:
       - id: setup
         uses: Homebrew/actions/setup-homebrew@61b401267256bb9c047d6d1481b176d5772a0ba7 # 2026.11.23.1
+      - name: Check for a stable source
+        id: source
+        run: |
+          brew trust --formula "$FORMULA"
+          stable=$(brew ruby -e 'require "formula"; puts !!Formula[ARGV.fetch(0)].stable' "$FORMULA")
+          echo "stable=$stable" >> "$GITHUB_OUTPUT"
       - name: Check Intel bottle dependencies
         id: preflight
         run: |
@@ -44,19 +57,23 @@ jobs:
               end
             ')
             if [[ -n "$missing" ]]; then
-              printf 'Intel bottle skipped because Homebrew would build %s from source.\n' "${missing//$'\n'/, }" | tee -a "$GITHUB_STEP_SUMMARY"
+              printf 'Intel build skipped because Homebrew would build %s from source.\n' "${missing//$'\n'/, }" | tee -a "$GITHUB_STEP_SUMMARY"
               echo 'build=false' >> "$GITHUB_OUTPUT"
               exit 0
             fi
           fi
           echo 'build=true' >> "$GITHUB_OUTPUT"
+      - name: Build and test HEAD
+        if: steps.preflight.outputs.build == 'true' && steps.source.outputs.stable == 'false'
+        run: |
+          brew install --HEAD "$FORMULA"
+          brew test --HEAD "$FORMULA"
       - name: Test published downloads when reviewing bottle checksums
-        if: steps.preflight.outputs.build == 'true'
+        if: steps.preflight.outputs.build == 'true' && steps.source.outputs.stable == 'true'
         env:
           TAP: ${{ steps.setup.outputs.repository-path }}
         run: |
           if grep -q '^  bottle do$' "$TAP/Formula/open-360-link.rb"; then
-            brew trust --formula "$FORMULA"
             compatible=$(brew ruby -e 'require "formula"; puts !!Formula[ARGV.fetch(0)].bottle&.compatible_locations?' "$FORMULA")
             if [[ "$compatible" == true ]]; then
               brew install --force-bottle "$FORMULA"
@@ -68,7 +85,7 @@ jobs:
             fi
           fi
       - name: Build, test and bottle
-        if: steps.preflight.outputs.build == 'true'
+        if: steps.preflight.outputs.build == 'true' && steps.source.outputs.stable == 'true'
         run: |
           brew install ffmpeg
           brew install --build-bottle "$FORMULA"
@@ -76,13 +93,13 @@ jobs:
           brew test "$FORMULA"
           brew bottle --json --no-rebuild "$FORMULA"
       - name: Install and test the resulting bottle
-        if: steps.preflight.outputs.build == 'true'
+        if: steps.preflight.outputs.build == 'true' && steps.source.outputs.stable == 'true'
         run: |
           brew uninstall "$FORMULA"
           brew install ./*.bottle.tar.gz
           brew test "$FORMULA"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: steps.preflight.outputs.build == 'true'
+        if: steps.preflight.outputs.build == 'true' && steps.source.outputs.stable == 'true'
         with:
           name: bottle-${{ matrix.os }}
           path: '*.bottle.*'
@@ -91,7 +108,7 @@ jobs:
 
   publish:
     needs: build
-    if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+    if: needs.build.outputs.stable == 'true' && github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
     runs-on: macos-15
     permissions:
       contents: write
