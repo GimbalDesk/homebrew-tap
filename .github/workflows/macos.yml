@@ -1,0 +1,108 @@
+name: macOS GUI bottles
+
+on:
+  pull_request:
+  push:
+    paths:
+      - Formula/open-360-link.rb
+      - .github/workflows/macos.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  FORMULA: gimbaldesk/tap/open-360-link
+  HOMEBREW_NO_AUTO_UPDATE: 1
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - id: setup
+        uses: Homebrew/actions/setup-homebrew@61b401267256bb9c047d6d1481b176d5772a0ba7 # 2026.11.23.1
+      - name: Test published downloads when reviewing bottle checksums
+        env:
+          TAP: ${{ steps.setup.outputs.repository-path }}
+        run: |
+          if grep -q '^  bottle do$' "$TAP/Formula/open-360-link.rb"; then
+            brew install --force-bottle "$FORMULA"
+            brew test "$FORMULA"
+            brew uninstall "$FORMULA"
+          fi
+      - name: Build, test and bottle
+        run: |
+          brew install ffmpeg
+          brew install --build-bottle "$FORMULA"
+          brew postinstall "$FORMULA"
+          brew test "$FORMULA"
+          brew bottle --json --no-rebuild \
+            --root-url="https://github.com/$GITHUB_REPOSITORY/releases/download/bottles-$GITHUB_RUN_ID" "$FORMULA"
+      - name: Install and test the resulting bottle
+        run: |
+          brew uninstall "$FORMULA"
+          brew install ./*.bottle.tar.gz
+          brew test "$FORMULA"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: bottle-${{ matrix.os }}
+          path: '*.bottle.*'
+          overwrite: true
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+    runs-on: macos-15
+    permissions:
+      contents: write
+    steps:
+      - id: setup
+        uses: Homebrew/actions/setup-homebrew@61b401267256bb9c047d6d1481b176d5772a0ba7 # 2026.11.23.1
+        with:
+          token: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: bottle-*
+          merge-multiple: true
+      - name: Publish bottles and prepare their checksums for review
+        env:
+          TAP: ${{ steps.setup.outputs.repository-path }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          recipe=Formula/open-360-link.rb
+          # A merged checksum branch already advertises bottles for this recipe.
+          if grep -q '^  bottle do$' "$TAP/$recipe"; then exit 0; fi
+          brew bottle --merge --write --no-commit ./*.bottle.json
+          # Homebrew's local and download filenames differ. Publish the names in its metadata.
+          mkdir assets
+          for json in ./*.bottle.json; do
+            jq -r '.[] | .bottle.tags[] | [.local_filename, .filename] | @tsv' "$json" |
+              while IFS=$'\t' read -r local_file remote_file; do cp "$local_file" "assets/$remote_file"; done
+          done
+          tag="bottles-$GITHUB_RUN_ID"
+          if draft=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft); then
+            if [[ "$draft" == true ]]; then
+              gh release upload "$tag" assets/* --clobber --repo "$GITHUB_REPOSITORY"
+              gh release edit "$tag" --draft=false --repo "$GITHUB_REPOSITORY"
+            fi
+            # A retry may find an already published release. Verify its bytes before using it.
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir published
+            for asset in assets/*; do cmp "$asset" "published/${asset#assets/}"; done
+          else
+            gh release create "$tag" assets/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "Open 360 Link macOS bottles ($GITHUB_RUN_ID)" --notes "Homebrew bottles built from tap commit $GITHUB_SHA."
+          fi
+          cd "$TAP"
+          branch="bottles/open-360-link-$GITHUB_RUN_ID"
+          if git ls-remote --exit-code origin "refs/heads/$branch"; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- "$recipe"
+          git commit -m "Add tested Open 360 Link bottle checksums"
+          git push origin "HEAD:refs/heads/$branch"
+          echo "[Review bottle checksums](https://github.com/$GITHUB_REPOSITORY/compare/master...$branch?expand=1)" >> "$GITHUB_STEP_SUMMARY"
