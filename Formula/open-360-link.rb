@@ -25,7 +25,7 @@ class Open360Link < Formula
                               "\\1version = \"#{version}\""
     end
     %w[cli gui server].each do |crate|
-      system "cargo", "install", *std_cargo_args(path: "crates/open-360-link-#{crate}")
+      system "cargo", "install", *std_cargo_args(path: "crates/open-360-link-#{crate}"), "--no-track"
     end
 
     contents = prefix/"Open 360 Link.app/Contents"
