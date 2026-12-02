@@ -25,16 +25,50 @@ jobs:
     steps:
       - id: setup
         uses: Homebrew/actions/setup-homebrew@61b401267256bb9c047d6d1481b176d5772a0ba7 # 2026.11.23.1
+      - name: Check Intel bottle dependencies
+        id: preflight
+        run: |
+          if [[ "$RUNNER_ARCH" == X64 ]]; then
+            missing=$(brew ruby -e '
+              require "formula"
+              pending = %w[rust ffmpeg].map { |name| Formula[name] }
+              seen = Set.new
+              until pending.empty?
+                formula = pending.shift
+                next unless seen.add?(formula.full_name)
+                if formula.latest_version_installed? || (formula.pour_bottle? && formula.bottle&.compatible_locations?)
+                  pending.concat(formula.runtime_formula_dependencies(undeclared: false))
+                else
+                  puts formula.full_name
+                end
+              end
+            ')
+            if [[ -n "$missing" ]]; then
+              printf 'Intel bottle skipped because Homebrew would build %s from source.\n' "${missing//$'\n'/, }" | tee -a "$GITHUB_STEP_SUMMARY"
+              echo 'build=false' >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo 'build=true' >> "$GITHUB_OUTPUT"
       - name: Test published downloads when reviewing bottle checksums
+        if: steps.preflight.outputs.build == 'true'
         env:
           TAP: ${{ steps.setup.outputs.repository-path }}
         run: |
           if grep -q '^  bottle do$' "$TAP/Formula/open-360-link.rb"; then
-            brew install --force-bottle "$FORMULA"
-            brew test "$FORMULA"
-            brew uninstall "$FORMULA"
+            brew trust --formula "$FORMULA"
+            compatible=$(brew ruby -e 'require "formula"; puts !!Formula[ARGV.fetch(0)].bottle&.compatible_locations?' "$FORMULA")
+            if [[ "$compatible" == true ]]; then
+              brew install --force-bottle "$FORMULA"
+              brew test "$FORMULA"
+              brew uninstall "$FORMULA"
+            elif [[ "$RUNNER_ARCH" == ARM64 ]]; then
+              echo 'Expected a published Apple Silicon bottle for this runner.' >&2
+              exit 1
+            fi
           fi
       - name: Build, test and bottle
+        if: steps.preflight.outputs.build == 'true'
         run: |
           brew install ffmpeg
           brew install --build-bottle "$FORMULA"
@@ -42,11 +76,13 @@ jobs:
           brew test "$FORMULA"
           brew bottle --json --no-rebuild "$FORMULA"
       - name: Install and test the resulting bottle
+        if: steps.preflight.outputs.build == 'true'
         run: |
           brew uninstall "$FORMULA"
           brew install ./*.bottle.tar.gz
           brew test "$FORMULA"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: steps.preflight.outputs.build == 'true'
         with:
           name: bottle-${{ matrix.os }}
           path: '*.bottle.*'
@@ -86,15 +122,21 @@ jobs:
           fi
           tag="bottles-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           root_url="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag"
+          shopt -s nullglob
+          metadata=(./*.bottle.json)
+          if (( ${#metadata[@]} == 0 )) || ! jq -es 'any(.[][]; .bottle.tags.arm64_sequoia != null)' "${metadata[@]}" >/dev/null; then
+            echo 'Missing mandatory arm64_sequoia bottle metadata.' >&2
+            exit 1
+          fi
           # A retried job can reuse bottles from an earlier attempt.
-          for json in ./*.bottle.json; do
+          for json in "${metadata[@]}"; do
             jq --arg root_url "$root_url" '.[].bottle.root_url = $root_url' "$json" > "$json.tmp"
             mv "$json.tmp" "$json"
           done
-          brew bottle --merge --write --no-commit ./*.bottle.json
+          brew bottle --merge --write --no-commit "${metadata[@]}"
           # Homebrew's local and download filenames differ. Publish the names in its metadata.
           mkdir assets
-          for json in ./*.bottle.json; do
+          for json in "${metadata[@]}"; do
             jq -r '.[] | .bottle.tags[] | [.local_filename, .filename] | @tsv' "$json" |
               while IFS=$'\t' read -r local_file remote_file; do cp "$local_file" "assets/$remote_file"; done
           done
