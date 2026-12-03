@@ -39,8 +39,8 @@ def stage_formula(recipe, version, url, checksum):
 
 def main():
     version = os.environ["RELEASE_VERSION"]
-    if not re.fullmatch(r"0\.(0|[1-9]\d*)\.(0|[1-9]\d*)", version):
-        raise SystemExit("Expected a stable version such as 0.1.0")
+    if not re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", version):
+        raise SystemExit("Expected a stable version such as 1.0.0")
     tag = f"v{version}"
     branch = f"bottles/open-360-link-{tag}"
     lookup = subprocess.run(["git", "ls-remote", "--exit-code", "origin", f"refs/heads/{branch}"])

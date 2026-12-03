@@ -25,6 +25,9 @@ class Open360Link < Formula
     resources.mkpath
     (resources/"ffmpeg-path").write "#{formula_opt_bin("ffmpeg")}/ffmpeg\n"
     resources.install buildpath/"assets/orbit-lens.icns"
+    if build.stable? || (buildpath/"assets/fonts/Inter.ttf").file?
+      resources.install buildpath/"assets/fonts/Inter-LICENSE.txt"
+    end
     (contents/"Info.plist").write <<~PLIST
       <?xml version="1.0" encoding="UTF-8"?>
       <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -62,6 +65,8 @@ class Open360Link < Formula
     system "/usr/bin/codesign", "--verify", "--strict", app
     assert_path_exists app/"Contents/MacOS/open-360-link-gui"
     assert_path_exists app/"Contents/Resources/orbit-lens.icns"
+    font_license = app/"Contents/Resources/Inter-LICENSE.txt"
+    assert_match "SIL OPEN FONT LICENSE Version 1.1", font_license.read if build.stable? || font_license.exist?
     assert_equal "orbit-lens.icns",
                  shell_output("/usr/bin/plutil -extract CFBundleIconFile raw #{plist.to_s.shellescape}").strip
     ffmpeg = (app/"Contents/Resources/ffmpeg-path").read.chomp
