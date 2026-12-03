@@ -56,7 +56,7 @@ jobs:
         env:
           TAP: ${{ steps.setup.outputs.repository-path }}
         run: bash "$TAP/scripts/ci/test-published-bottles.sh"
-      - name: Build, test and bottle
+      - name: Build bottle
         if: steps.preflight.outputs.build == 'true' && steps.source.outputs.stable == 'true'
         env:
           TAP: ${{ steps.setup.outputs.repository-path }}
@@ -76,7 +76,7 @@ jobs:
 
   publish:
     needs: build
-    if: needs.build.outputs.stable == 'true' && github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+    if: needs.build.outputs.stable == 'true' && github.ref == 'refs/heads/master'
     runs-on: macos-15
     permissions:
       contents: write
