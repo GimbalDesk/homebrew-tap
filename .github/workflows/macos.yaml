@@ -1,0 +1,138 @@
+name: macOS GUI bottles
+
+on:
+  pull_request:
+  push:
+    branches:
+      - master
+    paths:
+      - Formula/open-360-link.rb
+      - .github/workflows/macos.yaml
+      - scripts/ci/**
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Published controller version to bottle for review (e.g. 1.0.0); leave blank to test the current formula"
+        required: false
+        type: string
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ inputs.version || github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  FORMULA: gimbaldesk/tap/open-360-link
+  HOMEBREW_NO_AUTO_UPDATE: 1
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      prepared: ${{ steps.pin.outputs.prepared }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Test release preparation
+        run: python3 -B -m unittest discover -s scripts/ci/tests
+      - id: pin
+        name: Pin the released controller commit and verify its version
+        if: inputs.version != '' && github.repository == 'GimbalDesk/homebrew-tap' && github.ref == 'refs/heads/master'
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/prepare-release.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: steps.pin.outputs.prepared == 'true'
+        with:
+          name: release-formula
+          path: Formula/open-360-link.rb
+          overwrite: true
+          if-no-files-found: error
+
+  build:
+    needs: prepare
+    if: inputs.version == '' || needs.prepare.outputs.prepared == 'true'
+    outputs:
+      build_bottle: ${{ steps.source.outputs.build_bottle }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - macos-15
+          - macos-15-intel
+    runs-on: ${{ matrix.os }}
+    steps:
+      - id: setup
+        uses: Homebrew/actions/setup-homebrew@61b401267256bb9c047d6d1481b176d5772a0ba7 # 2026.11.23.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: inputs.version != ''
+        with:
+          name: release-formula
+          path: ${{ steps.setup.outputs.repository-path }}/Formula
+      - name: Check for a stable source
+        id: source
+        env:
+          TAP: ${{ steps.setup.outputs.repository-path }}
+        run: bash "$TAP/scripts/ci/check-stable-source.sh"
+      - name: Check Intel bottle dependencies
+        id: preflight
+        if: steps.source.outputs.build_bottle == 'true' || steps.source.outputs.stable == 'false'
+        env:
+          TAP: ${{ steps.setup.outputs.repository-path }}
+        run: bash "$TAP/scripts/ci/check-intel-dependencies.sh"
+      - name: Build and test HEAD
+        if: steps.preflight.outputs.build == 'true' && steps.source.outputs.stable == 'false'
+        env:
+          TAP: ${{ steps.setup.outputs.repository-path }}
+        run: bash "$TAP/scripts/ci/test-head.sh"
+      - name: Test published downloads when reviewing bottle checksums
+        if: steps.source.outputs.stable == 'true' && steps.source.outputs.build_bottle == 'false'
+        env:
+          TAP: ${{ steps.setup.outputs.repository-path }}
+        run: bash "$TAP/scripts/ci/test-published-bottles.sh"
+      - name: Build bottle
+        if: steps.preflight.outputs.build == 'true' && steps.source.outputs.build_bottle == 'true'
+        env:
+          TAP: ${{ steps.setup.outputs.repository-path }}
+        run: bash "$TAP/scripts/ci/build-bottle.sh"
+      - name: Install and test the resulting bottle
+        if: steps.preflight.outputs.build == 'true' && steps.source.outputs.build_bottle == 'true'
+        env:
+          TAP: ${{ steps.setup.outputs.repository-path }}
+        run: bash "$TAP/scripts/ci/test-local-bottle.sh"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: steps.preflight.outputs.build == 'true' && steps.source.outputs.build_bottle == 'true'
+        with:
+          name: bottle-${{ matrix.os }}
+          path: '*.bottle.*'
+          overwrite: true
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: needs.build.outputs.build_bottle == 'true' && github.repository == 'GimbalDesk/homebrew-tap' && github.ref == 'refs/heads/master'
+    runs-on: macos-15
+    permissions:
+      contents: write
+    steps:
+      - id: setup
+        uses: Homebrew/actions/setup-homebrew@61b401267256bb9c047d6d1481b176d5772a0ba7 # 2026.11.23.1
+        with:
+          token: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: inputs.version != ''
+        with:
+          name: release-formula
+          path: ${{ steps.setup.outputs.repository-path }}/Formula
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: bottle-*
+          merge-multiple: true
+      - name: Publish bottles and prepare their checksums for review
+        env:
+          TAP: ${{ steps.setup.outputs.repository-path }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: bash "$TAP/scripts/ci/publish-bottles.sh"
