@@ -24,12 +24,7 @@ class Open360Link < Formula
     bin.install_symlink contents/"MacOS/open-360-link-gui"
     resources.mkpath
     (resources/"ffmpeg-path").write "#{formula_opt_bin("ffmpeg")}/ffmpeg\n"
-    # Older controller revisions can still be built without the new icon resource.
-    icon = buildpath/"assets/orbit-lens.icns"
-    if icon.file?
-      resources.install icon
-      icon_entry = "<key>CFBundleIconFile</key><string>#{icon.basename}</string>"
-    end
+    resources.install buildpath/"assets/orbit-lens.icns"
     (contents/"Info.plist").write <<~PLIST
       <?xml version="1.0" encoding="UTF-8"?>
       <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -37,7 +32,7 @@ class Open360Link < Formula
         <key>CFBundleExecutable</key><string>open-360-link-gui</string>
         <key>CFBundleIdentifier</key><string>org.gimbaldesk.open-360-link</string>
         <key>CFBundleName</key><string>Open 360 Link</string>
-        #{icon_entry}
+        <key>CFBundleIconFile</key><string>orbit-lens.icns</string>
         <key>CFBundlePackageType</key><string>APPL</string>
         <key>CFBundleShortVersionString</key><string>#{bundle_version}</string>
         <key>CFBundleVersion</key><string>#{bundle_version}</string>
@@ -66,10 +61,9 @@ class Open360Link < Formula
     system "/usr/bin/plutil", "-lint", plist
     system "/usr/bin/codesign", "--verify", "--strict", app
     assert_path_exists app/"Contents/MacOS/open-360-link-gui"
-    if (app/"Contents/Resources/orbit-lens.icns").file?
-      assert_equal "orbit-lens.icns",
-                   shell_output("/usr/bin/plutil -extract CFBundleIconFile raw #{plist.to_s.shellescape}").strip
-    end
+    assert_path_exists app/"Contents/Resources/orbit-lens.icns"
+    assert_equal "orbit-lens.icns",
+                 shell_output("/usr/bin/plutil -extract CFBundleIconFile raw #{plist.to_s.shellescape}").strip
     ffmpeg = (app/"Contents/Resources/ffmpeg-path").read.chomp
     assert_equal (formula_opt_bin("ffmpeg")/"ffmpeg").to_s, ffmpeg
     system ffmpeg, "-version"
