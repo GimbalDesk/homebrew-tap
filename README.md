@@ -4,11 +4,13 @@ macOS packages for [Open 360 Link](https://github.com/GimbalDesk/open-360-link),
 
 ## Install and launch
 
-Use an up-to-date version of [Homebrew](https://brew.sh/). Until the first GimbalDesk release, Homebrew builds the app from `master`.
+The first stable Homebrew package is pending. Until then, download a preview disk image from the [controller's macOS build artifacts](https://github.com/GimbalDesk/open-360-link/actions/workflows/test.yaml). Select a successful packaging run for your revision and the artifact for your Mac.
+
+Once the first stable bottle is published for your Mac, install the app, CLI, and server with [Homebrew](https://brew.sh/).
 
 ```sh
-brew install --HEAD gimbaldesk/tap/open-360-link
+brew install gimbaldesk/tap/open-360-link
 open "$(brew --prefix gimbaldesk/tap/open-360-link)/Open 360 Link.app"
 ```
 
-Allow Camera access for live preview. Once installed, the controller works offline. Intel Macs may also need to compile Homebrew dependencies from source.
+Homebrew downloads the prebuilt package on compatible macOS versions and architectures and installs FFmpeg for recording. Check the [published bottles](https://github.com/GimbalDesk/homebrew-tap/releases) for platform availability. Allow Camera access when you first open the preview.
