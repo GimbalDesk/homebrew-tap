@@ -38,10 +38,9 @@ jobs:
         uses: Homebrew/actions/setup-homebrew@61b401267256bb9c047d6d1481b176d5772a0ba7 # 2026.11.23.1
       - name: Check for a stable source
         id: source
-        run: |
-          brew trust --formula "$FORMULA"
-          stable=$(brew ruby -e 'require "formula"; puts !!Formula[ARGV.fetch(0)].stable' "$FORMULA")
-          echo "stable=$stable" >> "$GITHUB_OUTPUT"
+        env:
+          TAP: ${{ steps.setup.outputs.repository-path }}
+        run: bash "$TAP/scripts/ci/check-stable-source.sh"
       - name: Check Intel bottle dependencies
         id: preflight
         env:
@@ -49,9 +48,9 @@ jobs:
         run: bash "$TAP/scripts/ci/check-intel-dependencies.sh"
       - name: Build and test HEAD
         if: steps.preflight.outputs.build == 'true' && steps.source.outputs.stable == 'false'
-        run: |
-          brew install --HEAD "$FORMULA"
-          brew test --HEAD "$FORMULA"
+        env:
+          TAP: ${{ steps.setup.outputs.repository-path }}
+        run: bash "$TAP/scripts/ci/test-head.sh"
       - name: Test published downloads when reviewing bottle checksums
         if: steps.preflight.outputs.build == 'true' && steps.source.outputs.stable == 'true'
         env:
@@ -59,18 +58,14 @@ jobs:
         run: bash "$TAP/scripts/ci/test-published-bottles.sh"
       - name: Build, test and bottle
         if: steps.preflight.outputs.build == 'true' && steps.source.outputs.stable == 'true'
-        run: |
-          brew install ffmpeg
-          brew install --build-bottle "$FORMULA"
-          brew postinstall "$FORMULA"
-          brew test "$FORMULA"
-          brew bottle --json --no-rebuild "$FORMULA"
+        env:
+          TAP: ${{ steps.setup.outputs.repository-path }}
+        run: bash "$TAP/scripts/ci/build-bottle.sh"
       - name: Install and test the resulting bottle
         if: steps.preflight.outputs.build == 'true' && steps.source.outputs.stable == 'true'
-        run: |
-          brew uninstall "$FORMULA"
-          brew install ./*.bottle.tar.gz
-          brew test "$FORMULA"
+        env:
+          TAP: ${{ steps.setup.outputs.repository-path }}
+        run: bash "$TAP/scripts/ci/test-local-bottle.sh"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: steps.preflight.outputs.build == 'true' && steps.source.outputs.stable == 'true'
         with:
