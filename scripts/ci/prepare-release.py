@@ -1,77 +1,136 @@
-"""Stage a published controller release in a disposable tap checkout for bottle CI."""
+"""Install a published controller version into the stable and versioned tap formulas."""
 
+import argparse
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
-import shutil
-import subprocess
-import tarfile
-import tempfile
-import tomllib
-from urllib.request import urlopen
+from string import Template
+from urllib.request import Request, urlopen
 
 
-CONTROLLER = "GimbalDesk/open-360-link"
-RECIPE = Path("Formula/open-360-link.rb")
+REPO = "GimbalDesk/open-360-link"
+ARCHES = ("arm64", "x86_64")
+VERSION = r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}"
+BASE = f"https://github.com/{REPO}/releases/download"
+TEMPLATE = Path(__file__).with_name("open-360-link.rb.in")
+HEAD = """
+  head do
+    url "https://github.com/GimbalDesk/open-360-link.git", branch: "master"
+    depends_on "rust" => :build
+  end
+"""
+HEAD_FETCH = """
+  def fetch
+    system "cargo", "fetch", *std_cargo_fetch_args if build.head?
+  end
+"""
+BINARIES = 'bin.install "open-360-link-ctl", "open-360-link-gui", "open-360-link-server"'
 
 
-def github(resource):
-    return json.loads(subprocess.check_output(["gh", "api", f"repos/{CONTROLLER}/{resource}"]))
+def read_url(url):
+    request = Request(url)
+    if url.startswith("https://api.github.com/") and (token := os.environ.get("GH_TOKEN")):
+        request.add_header("Authorization", f"Bearer {token}")
+    with urlopen(request, timeout=60) as response:
+        return response.read()
 
 
-def stage_formula(recipe, version, url, checksum):
-    # Strip only top-level stable metadata. HEAD and the install/test code are shared.
-    previous = re.search(r'^  version "([^"]+)"$', recipe, re.MULTILINE)
-    if not previous and re.search(r"^  url ", recipe, re.MULTILINE):
-        previous = re.search(r'^  url "[^"]*/v(\d+\.\d+\.\d+)\.tar\.gz"$', recipe, re.MULTILINE)
-        if not previous:
-            raise ValueError("Cannot determine the current stable formula version")
-    if previous and tuple(map(int, previous[1].split("."))) >= tuple(map(int, version.split("."))):
-        raise ValueError(f"The tap already has version {previous[1]} or newer than {version}")
-    recipe = re.sub(r"^  (?:url|sha256|version|revision) [^\n]*\n", "", recipe, flags=re.MULTILINE)
-    recipe = re.sub(r"^  bottle do\n.*?^  end\n\n?", "", recipe, flags=re.MULTILINE | re.DOTALL)
-    if recipe.count("\n  license ") != 1:
-        raise ValueError("Expected a single formula license stanza")
-    return recipe.replace("\n  license ", f'\n  url "{url}"\n  version "{version}"\n  sha256 "{checksum}"\n  license ')
+def archive(version, arch):
+    return f"open-360-link-v{version}-macos-{arch}.tar.gz"
 
 
-def main():
-    version = os.environ["RELEASE_VERSION"]
-    if not re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", version):
-        raise SystemExit("Expected a stable version such as 1.0.0")
+def release_checksums(version):
     tag = f"v{version}"
-    branch = f"bottles/open-360-link-{tag}"
-    lookup = subprocess.run(["git", "ls-remote", "--exit-code", "origin", f"refs/heads/{branch}"])
-    if lookup.returncode == 0:
-        print(f"Review the existing branch {branch} for this version.")
-        return
-    if lookup.returncode != 2:
-        raise SystemExit(lookup.returncode)
-
-    release = github(f"releases/tags/{tag}")
+    release = json.loads(read_url(f"https://api.github.com/repos/{REPO}/releases/tags/{tag}"))
     if release["tag_name"] != tag or release["draft"] or release["prerelease"] or not release["published_at"]:
-        raise SystemExit(f"{tag} must be a published stable {CONTROLLER} release")
-    commit = github(f"commits/{tag}")["sha"]
-    if not re.fullmatch(r"[a-f0-9]{40}", commit):
-        raise SystemExit("Invalid controller commit")
-    url = f"https://github.com/{CONTROLLER}/archive/{commit}.tar.gz"
-    with tempfile.TemporaryFile() as archive:
-        with urlopen(url, timeout=60) as source:
-            shutil.copyfileobj(source, archive)
-        archive.seek(0)
-        checksum = hashlib.file_digest(archive, "sha256").hexdigest()
-        archive.seek(0)
-        with tarfile.open(fileobj=archive, mode="r:gz") as src:
-            manifest = src.extractfile(f"open-360-link-{commit}/Cargo.toml")
-            if tomllib.load(manifest)["workspace"]["package"]["version"] != version:
-                raise SystemExit(f"Workspace version differs from {tag}")
-    RECIPE.write_text(stage_formula(RECIPE.read_text(), version, url, checksum))
-    with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-        print("prepared=true", file=output)
-    print(f"Staged {tag} at {commit}, source SHA-256 {checksum}")
+        raise ValueError(f"{tag} must be a published stable release")
+
+    assets = {asset["name"]: asset["digest"] for asset in release["assets"] if asset["state"] == "uploaded"}
+    manifest = read_url(f"{BASE}/{tag}/SHA256SUMS.txt")
+    if assets.get("SHA256SUMS.txt") != "sha256:" + hashlib.sha256(manifest).hexdigest():
+        raise ValueError(f"Invalid checksum manifest for {tag}")
+
+    sums = {}
+    for line in manifest.decode("ascii").splitlines():
+        match = re.fullmatch(r"([a-f0-9]{64})  (\S+)", line)
+        if not match or match[2] in sums:
+            raise ValueError(f"Invalid or duplicate checksum line in {tag}")
+        sums[match[2]] = match[1]
+    result = {}
+    for arch in ARCHES:
+        name = archive(version, arch)
+        if name not in sums or assets.get(name) != f"sha256:{sums[name]}":
+            raise ValueError(f"Missing or conflicting checksum for {name}")
+        result[arch] = sums[name]
+    return result
+
+
+def render(version, sums, pinned):
+    install = "    " + BINARIES
+    if not pinned:
+        install = """    if build.head?
+      %w[cli gui server].each do |crate|
+        system "cargo", "install", *std_cargo_args(path: "crates/open-360-link-#{crate}"), "--no-track"
+      end
+    else
+      """ + BINARIES + """
+    end"""
+    return Template(TEMPLATE.read_text()).substitute(
+        class_name="Open360Link" + ("AT" + version.replace(".", "") if pinned else ""),
+        version=version,
+        keg_only="\n  keg_only :versioned_formula\n" if pinned else "",
+        url_base=f"{BASE}/v{version}",
+        arm_sha=sums["arm64"],
+        intel_sha=sums["x86_64"],
+        head_spec="" if pinned else HEAD,
+        head_fetch="" if pinned else HEAD_FETCH,
+        install_binaries=install,
+    )
+
+
+def current_release(path):
+    if not path.exists():
+        return None, {}
+    text = path.read_text()
+    matches = re.findall(
+        rf'^      url "{re.escape(BASE)}/v({VERSION})/open-360-link-v\1-macos-(arm64|x86_64)\.tar\.gz"\n'
+        r'^      sha256 "([a-f0-9]{64})"$',
+        text,
+        re.MULTILINE,
+    )
+    versions = {version for version, arch, digest in matches}
+    sums = {arch: digest for version, arch, digest in matches}
+    if len(matches) != 2 or len(versions) != 1 or sums.keys() != set(ARCHES):
+        raise ValueError(f"Cannot identify the pinned macOS archives in {path}")
+    return versions.pop(), sums
+
+
+def update(version, directory):
+    if not re.fullmatch(VERSION, version):
+        raise ValueError("Expected a stable version such as 1.0.0")
+    sums = release_checksums(version)
+    stable = directory / "open-360-link.rb"
+    pinned = directory / f"open-360-link@{version}.rb"
+    latest, stable_sums = current_release(stable)
+    previous, pinned_sums = current_release(pinned)
+    if previous is not None and (previous != version or pinned_sums != sums):
+        raise ValueError(f"Published archive checksums differ from {pinned}")
+    if latest == version and stable_sums != sums:
+        raise ValueError(f"Published archive checksums differ from {stable}")
+
+    # A current-version retry can also apply a recipe fix with the same archive checksums.
+    if previous is None or latest == version:
+        pinned.write_text(render(version, sums, pinned=True))
+    if latest is None or tuple(map(int, latest.split("."))) <= tuple(map(int, version.split("."))):
+        stable.write_text(render(version, sums, pinned=False))
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("version", help="numeric stable version, e.g. 1.0.0")
+    try:
+        update(parser.parse_args().version, Path("Formula"))
+    except ValueError as error:
+        raise SystemExit(str(error)) from None

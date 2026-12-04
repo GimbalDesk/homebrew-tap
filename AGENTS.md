@@ -1,7 +1,7 @@
 # Tap maintenance
 
 - Keep the README focused on installing and launching the app.
-- After a stable GimbalDesk release, run the [macOS GUI bottles workflow](.github/workflows/macos.yaml) on `master` with its numeric `version` (e.g. `1.0.0`). Review the generated `bottles/open-360-link-v<version>` branch. Its formula introduces the release source and tested bottle checksums together. The checksum review tests the normal Homebrew install and checks its bottle receipt.
-- To rebuild the same release after a formula change, increment its formula revision and remove the old `bottle do` block. The workflow prepares replacement bottle checksums.
+- Publishing a stable controller release dispatches [Update Homebrew formulas](.github/workflows/macos.yaml) on tap `master`. The workflow reads the release checksums, installs and tests the latest and versioned formulas on Apple Silicon and Intel, then pushes the tested files to `master`. It uses this tap’s `GITHUB_TOKEN` with Contents write access. The controller credential only needs permission to dispatch the workflow.
+- For a backfill or retry, run **Update Homebrew formulas** on `master` with the published numeric version, for example `1.0.0`. If GitHub cannot allocate a Mac, use **Re-run failed jobs**. If the final push encounters another change on `master`, start a fresh dispatch so the formulas are prepared and tested against that change.
 - Name YAML files with the `.yaml` extension. Write each item in a nonempty YAML sequence on its own `- item` line, including single-item sequences. Use `[]` for empty sequences.
 - Keep multiline shell and Python scripts in standalone files under `scripts/ci/`. Invoke them from single-line workflow steps.
