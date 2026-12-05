@@ -43,6 +43,7 @@ class Open360LinkAT100 < Formula
         <key>CFBundleShortVersionString</key><string>#{bundle_version}</string>
         <key>CFBundleVersion</key><string>#{bundle_version}</string>
         <key>NSCameraUsageDescription</key><string>Show live video from your selected webcam.</string>
+        <key>NSMicrophoneUsageDescription</key><string>Include microphone audio in your video recordings.</string>
         <key>NSHighResolutionCapable</key><true/>
       </dict></plist>
     PLIST
@@ -72,6 +73,7 @@ class Open360LinkAT100 < Formula
     assert_match "SIL OPEN FONT LICENSE Version 1.1", font_license.read
     assert_equal "orbit-lens.icns",
                  shell_output("/usr/bin/plutil -extract CFBundleIconFile raw #{plist.to_s.shellescape}").strip
+    system "/usr/bin/plutil", "-extract", "NSMicrophoneUsageDescription", "raw", "-o", "/dev/null", plist
     ffmpeg = (app/"Contents/Resources/ffmpeg-path").read.chomp
     assert_equal (formula_opt_bin("ffmpeg")/"ffmpeg").to_s, ffmpeg
     system ffmpeg, "-version" if Hardware::CPU.arm? || File.executable?(ffmpeg)
