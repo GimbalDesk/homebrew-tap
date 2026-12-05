@@ -12,13 +12,13 @@ class Open360Link < Formula
 
   on_macos do
     on_arm do
-      url "https://github.com/GimbalDesk/open-360-link/releases/download/v1.0.0/open-360-link-v1.0.0-macos-arm64.tar.gz"
-      sha256 "aea219c55419086d973a09605c6a8078f931ca7963d2072a6732df12e19d0aef"
+      url "https://github.com/GimbalDesk/open-360-link/releases/download/v1.1.0/open-360-link-v1.1.0-macos-arm64.tar.gz"
+      sha256 "905e21eca4b1e90a0ab08d07351d26a0618b472920883725163bfda791386521"
       depends_on "ffmpeg"
     end
     on_intel do
-      url "https://github.com/GimbalDesk/open-360-link/releases/download/v1.0.0/open-360-link-v1.0.0-macos-x86_64.tar.gz"
-      sha256 "2b7ab5354744e458489124839a5b293f2f2d1f7eecee67a100420f94c3d1d713"
+      url "https://github.com/GimbalDesk/open-360-link/releases/download/v1.1.0/open-360-link-v1.1.0-macos-x86_64.tar.gz"
+      sha256 "d27af7618dbd0a2dd2033097596c2ef19ab076e67b270de66e091594aefb4ca1"
     end
   end
 
