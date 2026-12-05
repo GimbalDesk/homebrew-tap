@@ -51,11 +51,13 @@ class PrepareReleaseTests(unittest.TestCase):
         self.assertIn(b"open-360-link-v1.10.0-macos-x86_64.tar.gz", latest)
         self.assertIn(b'    depends_on "rust" => :build', latest)
         self.assertIn(b"if build.head?", latest)
+        self.assertIn(b"<key>NSMicrophoneUsageDescription</key>", latest)
 
         run_update("1.3.0", *fixture("1.3.0"))
         pinned = Path("Formula/open-360-link@1.3.0.rb").read_bytes()
         self.assertIn(b"class Open360LinkAT130 < Formula", pinned)
         self.assertIn(b"keg_only :versioned_formula", pinned)
+        self.assertIn(b"<key>NSMicrophoneUsageDescription</key>", pinned)
         self.assertNotIn(b'    depends_on "rust"', pinned)
         self.assertTrue(Path("Formula/open-360-link@1.2.0.rb").is_file())
         run_update("1.3.0", *fixture("1.3.0"))
