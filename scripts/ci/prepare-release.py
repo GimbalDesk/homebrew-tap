@@ -41,22 +41,12 @@ def archive(version, arch):
     return f"open-360-link-v{version}-macos-{arch}.tar.gz"
 
 
-def published_release(version):
-    if version is not None and not re.fullmatch(VERSION, version):
-        raise ValueError("Expected a stable version such as 1.0.0")
-    endpoint = "latest" if version is None else f"tags/v{version}"
-    release = json.loads(read_url(f"https://api.github.com/repos/{REPO}/releases/{endpoint}"))
-    tag = release["tag_name"]
-    if not re.fullmatch(f"v{VERSION}", tag) or (version is not None and tag != f"v{version}"):
-        raise ValueError("Unexpected stable release tag")
-    if release["draft"] or release["prerelease"] or not release["published_at"]:
+def release_checksums(version):
+    tag = f"v{version}"
+    release = json.loads(read_url(f"https://api.github.com/repos/{REPO}/releases/tags/{tag}"))
+    if release["tag_name"] != tag or release["draft"] or release["prerelease"] or not release["published_at"]:
         raise ValueError(f"{tag} must be a published stable release")
-    return release
 
-
-def release_checksums(release):
-    tag = release["tag_name"]
-    version = tag[1:]
     assets = {asset["name"]: asset["digest"] for asset in release["assets"] if asset["state"] == "uploaded"}
     manifest = read_url(f"{BASE}/{tag}/SHA256SUMS.txt")
     if assets.get("SHA256SUMS.txt") != "sha256:" + hashlib.sha256(manifest).hexdigest():
@@ -117,19 +107,14 @@ def current_release(path):
     return versions.pop(), sums
 
 
-def update(requested, directory):
-    release = published_release(requested)
-    version = release["tag_name"][1:]
+def update(version, directory):
+    if not re.fullmatch(VERSION, version):
+        raise ValueError("Expected a stable version such as 1.0.0")
+    sums = release_checksums(version)
     stable = directory / "open-360-link.rb"
     pinned = directory / f"open-360-link@{version}.rb"
     latest, stable_sums = current_release(stable)
     previous, pinned_sums = current_release(pinned)
-    newer = latest is None or tuple(map(int, latest.split("."))) < tuple(map(int, version.split(".")))
-    # A scheduled check only fills gaps. An explicit dispatch can reapply a recipe fix.
-    if requested is None and not newer and previous == version:
-        return None
-
-    sums = release_checksums(release)
     if previous is not None and (previous != version or pinned_sums != sums):
         raise ValueError(f"Published archive checksums differ from {pinned}")
     if latest == version and stable_sums != sums:
@@ -138,19 +123,14 @@ def update(requested, directory):
     # A current-version retry can also apply a recipe fix with the same archive checksums.
     if previous is None or latest == version:
         pinned.write_text(render(version, sums, pinned=True))
-    if newer or latest == version:
+    if latest is None or tuple(map(int, latest.split("."))) <= tuple(map(int, version.split("."))):
         stable.write_text(render(version, sums, pinned=False))
-    return version
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    target = parser.add_mutually_exclusive_group(required=True)
-    target.add_argument("version", nargs="?", help="numeric stable version, e.g. 1.0.0")
-    target.add_argument("--latest", action="store_true", help="catch up if the latest release is missing")
+    parser.add_argument("version", help="numeric stable version, e.g. 1.0.0")
     try:
-        version = update(parser.parse_args().version, Path("Formula"))
-        if version:
-            print(f"version={version}")
+        update(parser.parse_args().version, Path("Formula"))
     except ValueError as error:
         raise SystemExit(str(error)) from None
