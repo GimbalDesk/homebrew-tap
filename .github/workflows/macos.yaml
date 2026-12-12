@@ -16,9 +16,13 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Published stable controller version (e.g. 1.1.0)
+        description: Published stable controller version (e.g. 1.2.0)
         required: true
         type: string
+      use_macos_15:
+        description: Retry on macOS 15 if macOS 26 Apple Silicon runners are unavailable
+        type: boolean
+        default: false
 
 # Concurrent releases each need their versioned formula, even when they arrive out of order.
 concurrency:
@@ -60,15 +64,16 @@ jobs:
           overwrite: true
 
   install:
-    name: Install and test on ${{ matrix.arch }}
+    name: Install and test on ${{ matrix.arch }} (${{ matrix.os }})
     needs: prepare
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: macos-26
+          - os: ${{ inputs.use_macos_15 && 'macos-15' || 'macos-26' }}
             arch: arm64
-          - os: macos-15-intel
+          - os: macos-26-intel
             arch: x86_64
     runs-on: ${{ matrix.os }}
     steps:
