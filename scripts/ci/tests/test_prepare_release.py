@@ -6,7 +6,7 @@ import runpy
 import sys
 import tempfile
 import unittest
-from contextlib import chdir
+from contextlib import chdir, redirect_stdout
 from unittest.mock import patch
 
 
@@ -32,8 +32,17 @@ def fixture(version, override=None):
 
 def run_update(version, release, manifest):
     responses = [io.BytesIO(json.dumps(release).encode()), io.BytesIO(manifest)]
-    with patch.object(sys, "argv", [str(SCRIPT), version]), patch("urllib.request.urlopen", side_effect=responses):
+    output = io.StringIO()
+    with (
+        patch.object(sys, "argv", [str(SCRIPT), version]),
+        patch("urllib.request.urlopen", side_effect=responses) as http,
+        redirect_stdout(output),
+    ):
         runpy.run_path(str(SCRIPT), run_name="__main__")
+    endpoint = "latest" if version == "--latest" else f"tags/v{version}"
+    expected = f"https://api.github.com/repos/GimbalDesk/open-360-link/releases/{endpoint}"
+    assert http.call_args_list[0].args[0].full_url == expected
+    return output.getvalue()
 
 
 class PrepareReleaseTests(unittest.TestCase):
@@ -42,6 +51,26 @@ class PrepareReleaseTests(unittest.TestCase):
         self.enterContext(chdir(temp))
         Path("Formula").mkdir()
         self.stable = Path("Formula/open-360-link.rb")
+
+    def test_scheduled_run_recovers_a_missed_release_and_then_skips_native_jobs(self):
+        self.assertEqual(run_update("1.1.0", *fixture("1.1.0")), "version=1.1.0\n")
+        self.assertEqual(run_update("--latest", *fixture("1.2.0")), "version=1.2.0\n")
+        self.assertIn("open-360-link-v1.2.0-macos-arm64", self.stable.read_text())
+        pinned = Path("Formula/open-360-link@1.2.0.rb")
+        self.assertIn("open-360-link-v1.2.0-macos-x86_64", pinned.read_text())
+        self.assertEqual(run_update("--latest", *fixture("1.2.0")), "")
+        self.assertEqual(run_update("--latest", *fixture("1.1.0")), "")
+
+        pinned.unlink()
+        self.assertEqual(run_update("--latest", *fixture("1.2.0")), "version=1.2.0\n")
+        self.assertTrue(pinned.is_file())
+
+    def test_schedule_rejects_an_unstable_or_incomplete_latest_release(self):
+        release, manifest = fixture("1.2.0")
+        for change in ({"tag_name": "v1.2.0-rc.1"}, {"draft": True}, {"prerelease": True}, {"assets": []}):
+            with self.subTest(change=change), self.assertRaises(SystemExit):
+                run_update("--latest", {**release, **change}, manifest)
+        self.assertEqual(list(Path("Formula").iterdir()), [])
 
     def test_updates_pinned_versions_without_rolling_back_latest(self):
         run_update("1.2.0", *fixture("1.2.0"))
