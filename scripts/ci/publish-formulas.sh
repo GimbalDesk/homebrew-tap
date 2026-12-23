@@ -11,5 +11,5 @@ if git diff --cached --quiet; then
 fi
 git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
   commit -m "Publish Open 360 Link $RELEASE_VERSION"
-# If a maintainer updated master while the native tests ran, a fresh dispatch will test that revision.
+# If master advanced during validation, a fresh dispatch will check the new revision.
 git push origin HEAD:refs/heads/master

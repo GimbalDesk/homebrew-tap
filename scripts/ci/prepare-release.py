@@ -2,16 +2,19 @@
 
 import argparse
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import re
 from string import Template
+import struct
+import tarfile
 from urllib.request import Request, urlopen
 
 
 REPO = "GimbalDesk/open-360-link"
-ARCHES = ("arm64", "x86_64")
+MACH_CPU = {"arm64": 0x0100000C, "x86_64": 0x01000007}
 VERSION = r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}"
 BASE = f"https://github.com/{REPO}/releases/download"
 TEMPLATE = Path(__file__).with_name("open-360-link.rb.in")
@@ -59,12 +62,36 @@ def release_checksums(version):
             raise ValueError(f"Invalid or duplicate checksum line in {tag}")
         sums[match[2]] = match[1]
     result = {}
-    for arch in ARCHES:
+    for arch in MACH_CPU:
         name = archive(version, arch)
         if name not in sums or assets.get(name) != f"sha256:{sums[name]}":
             raise ValueError(f"Missing or conflicting checksum for {name}")
         result[arch] = sums[name]
     return result
+
+
+def verify_archive(version, arch, digest):
+    name = archive(version, arch)
+    data = read_url(f"{BASE}/v{version}/{name}")
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise ValueError(f"Download checksum mismatch for {name}")
+
+    # Inspect the files Homebrew installs without extracting or running Mac code.
+    root = name.removesuffix(".tar.gz")
+    tools = [f"open-360-link-{tool}" for tool in ("ctl", "gui", "server")]
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as package:
+        files = {entry.name: entry for entry in package}
+        for path in [*tools, "assets/orbit-lens.icns", "assets/fonts/Inter-LICENSE.txt"]:
+            entry = files.get(f"{root}/{path}")
+            if not entry or not entry.isfile() or not entry.size:
+                raise ValueError(f"Missing or empty {path} in {name}")
+            if path in tools:
+                # Thin 64-bit Mach-O magic and CPU type, both little-endian.
+                header = struct.pack("<II", 0xFEEDFACF, MACH_CPU[arch])
+                with package.extractfile(entry) as binary:
+                    if not entry.mode & 0o111 or binary.read(8) != header:
+                        raise ValueError(f"Expected a {arch} executable for {path} in {name}")
+    print(f"Verified {name}")
 
 
 def render(version, sums, pinned):
@@ -102,23 +129,34 @@ def current_release(path):
     )
     versions = {version for version, arch, digest in matches}
     sums = {arch: digest for version, arch, digest in matches}
-    if len(matches) != 2 or len(versions) != 1 or sums.keys() != set(ARCHES):
+    if len(matches) != 2 or len(versions) != 1 or sums.keys() != MACH_CPU.keys():
         raise ValueError(f"Cannot identify the pinned macOS archives in {path}")
     return versions.pop(), sums
 
 
-def update(version, directory):
-    if not re.fullmatch(VERSION, version):
+def update(version, directory, check=False):
+    stable = directory / "open-360-link.rb"
+    latest, stable_sums = current_release(stable)
+    if check:
+        version = latest
+    if not version or not re.fullmatch(VERSION, version):
         raise ValueError("Expected a stable version such as 1.0.0")
     sums = release_checksums(version)
-    stable = directory / "open-360-link.rb"
     pinned = directory / f"open-360-link@{version}.rb"
-    latest, stable_sums = current_release(stable)
     previous, pinned_sums = current_release(pinned)
     if previous is not None and (previous != version or pinned_sums != sums):
         raise ValueError(f"Published archive checksums differ from {pinned}")
     if latest == version and stable_sums != sums:
         raise ValueError(f"Published archive checksums differ from {stable}")
+
+    for arch, digest in sums.items():
+        verify_archive(version, arch, digest)
+
+    if check:
+        for path in (stable, pinned):
+            if not path.is_file() or path.read_text() != render(version, sums, pinned=path == pinned):
+                raise ValueError(f"{path} does not match the release template for v{version}")
+        return
 
     # A current-version retry can also apply a recipe fix with the same archive checksums.
     if previous is None or latest == version:
@@ -129,8 +167,11 @@ def update(version, directory):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("version", help="numeric stable version, e.g. 1.0.0")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("version", nargs="?", help="numeric stable version, e.g. 1.0.0")
+    mode.add_argument("--check", action="store_true", help="verify the current formulas without writing")
+    args = parser.parse_args()
     try:
-        update(parser.parse_args().version, Path("Formula"))
-    except ValueError as error:
+        update(args.version, Path("Formula"), check=args.check)
+    except (ValueError, tarfile.TarError) as error:
         raise SystemExit(str(error)) from None
