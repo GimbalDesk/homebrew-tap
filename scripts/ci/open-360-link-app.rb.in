@@ -16,6 +16,10 @@ cask "open-360-link-app" do
   app "Open 360 Link.app"
 
   caveats <<~EOS
+    If Apple cannot verify Open 360 Link on first launch, click Done.
+    For a trusted copy, go to System Settings → Privacy & Security → Open Anyway.
+    https://github.com/GimbalDesk/open-360-link/blob/master/docs/macos-first-launch.md
+
     To record MP4 video, run `brew install ffmpeg` if needed.
     Turn on automatic updates in App settings → About.
   EOS

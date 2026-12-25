@@ -90,6 +90,7 @@ class PrepareReleaseTests(unittest.TestCase):
         self.assertEqual(old, [p.read_bytes() for p in (self.cask, self.tools)])
         run_update("1.4.1", *fixture("1.4.1"))
         self.assertIn('version "1.4.1"', self.cask.read_text())
+        self.assertIn("docs/macos-first-launch.md", self.cask.read_text())
         self.assertIn("v1.4.1", self.tools.read_text())
         run_update("--check", *fixture("1.4.1"))
 

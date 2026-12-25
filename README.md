@@ -9,7 +9,11 @@ open "/Applications/Open 360 Link.app"
 
 The cask installs the desktop app for Apple Silicon or Intel in **Applications**. For a per-user install, add `--appdir="$HOME/Applications"` to the install command and open the app there. Confirm Homebrew’s trust prompt for the named cask. If you already have the app from a DMG, keep updating that copy or move it aside before switching. Homebrew checks the destination for an existing app.
 
-Allow Camera access for live preview and Microphone access to record sound. If macOS blocks first launch, see [Apple’s Open Anyway instructions](https://support.apple.com/en-us/102445). Preview, camera controls and screenshots work without FFmpeg. For MP4 recording, run `brew install ffmpeg` if needed.
+**If macOS says “Open 360 Link” Not Opened** because Apple could not verify the app, click **Done**. The cask installs the same app as the DMG, which hasn’t been notarized by Apple.
+
+If you trust this copy, go to **System Settings → Privacy & Security → Security**. Click **Open Anyway** next to **Open 360 Link**, then **Open Anyway** (or **Open**) again. Authenticate if asked. [See the three prompts](https://github.com/GimbalDesk/open-360-link/blob/master/docs/macos-first-launch.md) · [Apple’s security guide](https://support.apple.com/en-us/102445)
+
+Allow Camera access for live preview and Microphone access to record sound. Preview, camera controls and screenshots work without FFmpeg. For MP4 recording, run `brew install ffmpeg` if needed.
 
 Use **App settings → About** to check for updates. On macOS 12 or later the cask uses the same signed Sparkle updates as the DMG. Daily checks and installation on quit are separate options. Homebrew normally skips self-updating casks during a general upgrade. To explicitly upgrade this cask through Homebrew, use `brew upgrade --cask --greedy gimbaldesk/tap/open-360-link-app`.
 
