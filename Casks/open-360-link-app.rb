@@ -1,9 +1,9 @@
 cask "open-360-link-app" do
   arch arm: "arm64", intel: "x86_64"
 
-  version "1.4.0"
-  sha256 arm:   "966dca57b9cc15a84dcb9520052e22745df9a2b84de36186853da162dc0ca0aa",
-         intel: "057ec12b7f03444a8d2fa204b0cbc5179a76712a99f0dfb93943246a274fe92b"
+  version "1.4.1"
+  sha256 arm:   "c4d938a26b70f9b816df351773836b7c22043918904e45f26d63f81d555c4656",
+         intel: "d40149ffa03eccf0b1bf4e9c658fe961e9b0aaad3767b02382f5cd1b00f419e2"
 
   url "https://github.com/GimbalDesk/open-360-link/releases/download/v#{version}/open-360-link-v#{version}-macos-#{arch}.dmg"
   name "Open 360 Link"

@@ -8,12 +8,12 @@ class Open360LinkTools < Formula
 
   on_macos do
     on_arm do
-      url "https://github.com/GimbalDesk/open-360-link/releases/download/v1.4.0/open-360-link-v1.4.0-macos-arm64.tar.gz"
-      sha256 "9e2ee3cbefa5951d110db7cc3b5ed46ad3bbe2828b56e2e1c6b17e9c89851590"
+      url "https://github.com/GimbalDesk/open-360-link/releases/download/v1.4.1/open-360-link-v1.4.1-macos-arm64.tar.gz"
+      sha256 "8bfab28c4010dc972a0879ca1f3a93858e43895e66076fe7668bfaea7c7d02dc"
     end
     on_intel do
-      url "https://github.com/GimbalDesk/open-360-link/releases/download/v1.4.0/open-360-link-v1.4.0-macos-x86_64.tar.gz"
-      sha256 "458ecff091adc06c64fc6674a7706a74b97d628507703cb8c54cbf8e4d5f60fd"
+      url "https://github.com/GimbalDesk/open-360-link/releases/download/v1.4.1/open-360-link-v1.4.1-macos-x86_64.tar.gz"
+      sha256 "aae70defff92aa160496bfd324fd98f94429df849222345c8ef6965c7b83084f"
     end
   end
 
