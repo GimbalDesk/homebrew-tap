@@ -1,9 +1,10 @@
-name: Update Homebrew formulas
+name: Update Homebrew formulas and desktop cask
 
 on:
   pull_request:
     paths:
       - Formula/**
+      - Casks/**
       - .github/workflows/macos.yaml
       - scripts/ci/**
   push:
@@ -11,6 +12,7 @@ on:
       - master
     paths:
       - Formula/**
+      - Casks/**
       - .github/workflows/macos.yaml
       - scripts/ci/**
   workflow_dispatch:
@@ -50,23 +52,25 @@ jobs:
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Test release preparation
         run: python3 -B -m unittest discover -s scripts/ci/tests
-      - name: Prepare formulas from the published checksums
+      - name: Prepare formulas and cask from the published checksums
         if: github.event_name == 'workflow_dispatch'
         env:
           RELEASE_VERSION: ${{ inputs.version }}
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci/prepare-release.py "$RELEASE_VERSION"
-      - name: Check committed formulas against the published Mac archives
+      - name: Check formulas and cask against the published Mac downloads
         if: github.event_name != 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci/prepare-release.py --check
-      - name: Check Ruby syntax for all formulas
-        run: printf '%s\n' Formula/*.rb | xargs -n1 ruby -c
+      - name: Check Ruby syntax for all recipes
+        run: printf '%s\n' Formula/*.rb Casks/*.rb | xargs -n1 ruby -c
       - uses: actions/upload-artifact@v7
         with:
-          name: release-formulas
-          path: Formula/*.rb
+          name: release-recipes
+          path: |
+            Formula/*.rb
+            Casks/*.rb
           if-no-files-found: error
           overwrite: true
 
@@ -94,8 +98,8 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
-          name: release-formulas
-          path: Formula
+          name: release-recipes
+          path: .
       - name: Install and exercise the prebuilt packages
         env:
           EXPECTED_ARCH: ${{ matrix.arch }}
@@ -121,9 +125,9 @@ jobs:
           ref: ${{ needs.prepare.outputs.base }}
       - uses: actions/download-artifact@v8
         with:
-          name: release-formulas
-          path: Formula
-      - name: Publish the tested latest and pinned formulas
+          name: release-recipes
+          path: .
+      - name: Publish the verified formulas and desktop cask
         env:
           RELEASE_VERSION: ${{ inputs.version }}
         run: bash scripts/ci/publish-formulas.sh

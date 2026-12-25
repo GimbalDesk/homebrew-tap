@@ -1,14 +1,34 @@
 # GimbalDesk Homebrew tap
 
-Install the prebuilt Open 360 Link app, CLI, and server on Apple Silicon or Intel Macs.
+## Install the Mac app
+
+```sh
+brew install --cask gimbaldesk/tap/open-360-link-app
+open "/Applications/Open 360 Link.app"
+```
+
+The cask installs the desktop app for Apple Silicon or Intel in **Applications**. For a per-user install, add `--appdir="$HOME/Applications"` to the install command and open the app there. Confirm Homebrew’s trust prompt for the named cask. If you already have the app from a DMG, keep updating that copy or move it aside before switching. Homebrew checks the destination for an existing app.
+
+Allow Camera access for live preview and Microphone access to record sound. If macOS blocks first launch, see [Apple’s Open Anyway instructions](https://support.apple.com/en-us/102445). Preview, camera controls and screenshots work without FFmpeg. For MP4 recording, run `brew install ffmpeg` if needed.
+
+Use **App settings → About** to check for updates. On macOS 12 or later the cask uses the same signed Sparkle updates as the DMG. Daily checks and installation on quit are separate options. Homebrew normally skips self-updating casks during a general upgrade. To explicitly upgrade this cask through Homebrew, use `brew upgrade --cask --greedy gimbaldesk/tap/open-360-link-app`.
+
+## Switch from the original formula
+
+The original `gimbaldesk/tap/open-360-link` formula installs the GUI, CLI and server in Homebrew’s Cellar. You can stay on that formula and use **Update via Homebrew**. To move to Applications with a single desktop copy, follow these steps.
+
+1. Quit Open 360 Link. If you already have a copy in Applications, check its version first. Avoid overwriting it or using `--force`.
+2. Run the cask install command above. Open the copy in Applications and verify its version in **App settings → About**. If the install or launch fails, your original formula remains available.
+3. If Homebrew installed FFmpeg as a dependency and you want to keep recording, run `brew tab --installed-on-request ffmpeg` before removing the old formula. This keeps Homebrew from automatically removing FFmpeg.
+4. Once the new app works, quit it and run `brew uninstall --formula gimbaldesk/tap/open-360-link`. This removes the old GUI, CLI and server. Leave any intentionally pinned or versioned copies alone.
+5. If you use the CLI or server, run `brew install gimbaldesk/tap/open-360-link-tools`. This installs only `open-360-link-ctl` and `open-360-link-server`. The original formula provides the same commands, so choose one.
+6. Reopen the app from Applications. Review update preferences for this installation and replace any Dock shortcut pointing to the old copy.
+
+## Keep the original formula
 
 ```sh
 brew install gimbaldesk/tap/open-360-link
 open "$(brew --prefix gimbaldesk/tap/open-360-link)/Open 360 Link.app"
 ```
 
-To upgrade, run `brew upgrade gimbaldesk/tap/open-360-link`. To keep a particular release alongside the latest, use its versioned formula, for example `brew install gimbaldesk/tap/open-360-link@1.0.0`. Use that formula name in the launch command to open the pinned app.
-
-Allow Camera access for preview and Microphone access if you want to record sound. In **App settings → General**, select an audio input or turn the microphone off. Apple Silicon installations include FFmpeg for MP4 recording. On Intel, install FFmpeg separately for recording with `brew install ffmpeg`. Homebrew may need to compile it on your macOS version.
-
-For a standalone installation, download the disk image for your Mac from [controller releases](https://github.com/GimbalDesk/open-360-link/releases), then drag **Open 360 Link** into **Applications**.
+For an existing formula installation, use `brew upgrade gimbaldesk/tap/open-360-link`. To keep a particular release alongside the latest, use a versioned formula such as `brew install gimbaldesk/tap/open-360-link@1.4.0` and substitute that formula name in the launch command. Versioned installs stay on the selected release.

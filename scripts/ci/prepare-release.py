@@ -1,4 +1,4 @@
-"""Install a published controller version into the stable and versioned tap formulas."""
+"""Verify a published Mac release and generate Homebrew formulas and the desktop cask."""
 
 import argparse
 import hashlib
@@ -44,7 +44,7 @@ def archive(version, arch):
     return f"open-360-link-v{version}-macos-{arch}.tar.gz"
 
 
-def release_checksums(version):
+def release_checksums(version, include_images):
     tag = f"v{version}"
     release = json.loads(read_url(f"https://api.github.com/repos/{REPO}/releases/tags/{tag}"))
     if release["tag_name"] != tag or release["draft"] or release["prerelease"] or not release["published_at"]:
@@ -61,21 +61,30 @@ def release_checksums(version):
         if not match or match[2] in sums:
             raise ValueError(f"Invalid or duplicate checksum line in {tag}")
         sums[match[2]] = match[1]
-    result = {}
-    for arch in MACH_CPU:
-        name = archive(version, arch)
+    names = [archive(version, arch) for arch in MACH_CPU]
+    if include_images:
+        names.extend(image(version, arch) for arch in MACH_CPU)
+    for name in names:
         if name not in sums or assets.get(name) != f"sha256:{sums[name]}":
             raise ValueError(f"Missing or conflicting checksum for {name}")
-        result[arch] = sums[name]
-    return result
+    return sums
 
 
-def verify_archive(version, arch, digest):
-    name = archive(version, arch)
+def image(version, arch):
+    return f"open-360-link-v{version}-macos-{arch}.dmg"
+
+
+def download(version, name, digest):
     data = read_url(f"{BASE}/v{version}/{name}")
     if hashlib.sha256(data).hexdigest() != digest:
         raise ValueError(f"Download checksum mismatch for {name}")
 
+    return data
+
+
+def verify_archive(version, arch, digest):
+    name = archive(version, arch)
+    data = download(version, name, digest)
     # Inspect the files Homebrew installs without extracting or running Mac code.
     root = name.removesuffix(".tar.gz")
     tools = [f"open-360-link-{tool}" for tool in ("ctl", "gui", "server")]
@@ -92,6 +101,33 @@ def verify_archive(version, arch, digest):
                     if not entry.mode & 0o111 or binary.read(8) != header:
                         raise ValueError(f"Expected a {arch} executable for {path} in {name}")
     print(f"Verified {name}")
+
+
+def render_desktop(version, images, path):
+    if path.exists():
+        # A retry cannot silently replace a previously published DMG or roll back the cask.
+        current = path.read_text()
+        match = re.search(rf'^  version "({VERSION})"$', current, re.MULTILINE)
+        if not match or version_tuple(match[1]) > version_tuple(version):
+            raise ValueError(f"Unexpected current version in {path}")
+        if match[1] == version:
+            hashes = re.findall(r'(arm|intel):\s+"([a-f0-9]{64})"', current)
+            if hashes != [("arm", images["arm64"]), ("intel", images["x86_64"])]:
+                raise ValueError(f"Published DMG checksums differ from {path}")
+    for arch, digest in images.items():
+        name = image(version, arch)
+        data = download(version, name, digest)
+        if data[-512:-508] != b"koly":
+            raise ValueError(f"Expected a UDIF disk image for {name}")
+        print(f"Verified {name}")
+    template = TEMPLATE.with_name("open-360-link-app.rb.in")
+    return Template(template.read_text()).substitute(
+        version=version, base=BASE, arm_sha=images["arm64"], intel_sha=images["x86_64"]
+    )
+
+
+def version_tuple(version):
+    return tuple(map(int, version.split(".")))
 
 
 def render(version, sums, pinned):
@@ -141,7 +177,9 @@ def update(version, directory, check=False):
         version = latest
     if not version or not re.fullmatch(VERSION, version):
         raise ValueError("Expected a stable version such as 1.0.0")
-    sums = release_checksums(version)
+    advance = latest is None or version_tuple(latest) <= version_tuple(version)
+    checksums = release_checksums(version, include_images=advance)
+    sums = {arch: checksums[archive(version, arch)] for arch in MACH_CPU}
     pinned = directory / f"open-360-link@{version}.rb"
     previous, pinned_sums = current_release(pinned)
     if previous is not None and (previous != version or pinned_sums != sums):
@@ -152,24 +190,35 @@ def update(version, directory, check=False):
     for arch, digest in sums.items():
         verify_archive(version, arch, digest)
 
-    if check:
-        for path in (stable, pinned):
-            if not path.is_file() or path.read_text() != render(version, sums, pinned=path == pinned):
-                raise ValueError(f"{path} does not match the release template for v{version}")
-        return
-
-    # A current-version retry can also apply a recipe fix with the same archive checksums.
+    # Verify everything before writing. A backfill only adds its versioned formula.
+    recipes = {}
     if previous is None or latest == version:
-        pinned.write_text(render(version, sums, pinned=True))
-    if latest is None or tuple(map(int, latest.split("."))) <= tuple(map(int, version.split("."))):
-        stable.write_text(render(version, sums, pinned=False))
+        recipes[pinned] = render(version, sums, pinned=True)
+    if advance:
+        recipes[stable] = render(version, sums, pinned=False)
+        tools = directory / "open-360-link-tools.rb"
+        tool_template = TEMPLATE.with_name("open-360-link-tools.rb.in")
+        recipes[tools] = Template(tool_template.read_text()).substitute(
+            version=version, url_base=f"{BASE}/v{version}", arm_sha=sums["arm64"], intel_sha=sums["x86_64"]
+        )
+        cask = directory.parent / "Casks/open-360-link-app.rb"
+        images = {arch: checksums[image(version, arch)] for arch in MACH_CPU}
+        recipes[cask] = render_desktop(version, images, cask)
+
+    for path, contents in recipes.items():
+        if check:
+            if not path.is_file() or path.read_text() != contents:
+                raise ValueError(f"{path} does not match the release template for v{version}")
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(contents)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("version", nargs="?", help="numeric stable version, e.g. 1.0.0")
-    mode.add_argument("--check", action="store_true", help="verify the current formulas without writing")
+    mode.add_argument("--check", action="store_true", help="verify current formulas and the cask without writing")
     args = parser.parse_args()
     try:
         update(args.version, Path("Formula"), check=args.check)

@@ -36,6 +36,7 @@ def fixture(version, override=None, *, intel_arch="x86_64", missing=None):
     for arch in ARCHES:
         root = f"open-360-link-v{version}-macos-{arch}"
         downloads[f"{root}.tar.gz"] = package(root, intel_arch if arch == "x86_64" else arch, missing)
+        downloads[f"{root}.dmg"] = f"{version}-{arch}".encode() + b"koly" + bytes(508)
     sums = {name: hashlib.sha256(data).hexdigest() for name, data in downloads.items()}
     if override is not None:
         sums[next(iter(sums))] = override
@@ -70,6 +71,53 @@ class PrepareReleaseTests(unittest.TestCase):
         self.enterContext(chdir(temp))
         Path("Formula").mkdir()
         self.stable = Path("Formula/open-360-link.rb")
+        self.cask = Path("Casks/open-360-link-app.rb")
+        self.tools = Path("Formula/open-360-link-tools.rb")
+
+    def test_desktop_and_tools_track_latest_and_do_not_require_ffmpeg(self):
+        release, manifest, downloads = fixture("1.4.0")
+        run_update("1.4.0", release, manifest, downloads)
+        for recipe in [self.stable, Path("Formula/open-360-link@1.4.0.rb"), self.tools, self.cask]:
+            self.assertNotIn('depends_on "ffmpeg"', recipe.read_text())
+        self.assertIn('app "Open 360 Link.app"', self.cask.read_text())
+        self.assertIn("auto_updates true", self.cask.read_text())
+        self.assertNotIn("open-360-link-gui", self.tools.read_text())
+        for name, data in downloads.items():
+            path = self.cask if name.endswith(".dmg") else self.tools
+            self.assertIn(hashlib.sha256(data).hexdigest(), path.read_text())
+        old = [p.read_bytes() for p in (self.cask, self.tools)]
+        run_update("1.3.0", *fixture("1.3.0"))
+        self.assertEqual(old, [p.read_bytes() for p in (self.cask, self.tools)])
+        run_update("1.4.1", *fixture("1.4.1"))
+        self.assertIn('version "1.4.1"', self.cask.read_text())
+        self.assertIn("v1.4.1", self.tools.read_text())
+        run_update("--check", *fixture("1.4.1"))
+
+    def test_missing_corrupt_or_modified_dmg_never_publishes_partial_update(self):
+        run_update("1.4.0", *fixture("1.4.0"))
+        recipes = [self.stable, self.tools, self.cask]
+        before = [p.read_bytes() for p in recipes]
+        for failure in ("missing", "corrupt", "replaced"):
+            with self.subTest(failure=failure):
+                version = "1.4.0" if failure == "replaced" else "1.4.1"
+                release, manifest, downloads = fixture(version)
+                name = f"open-360-link-v{version}-macos-x86_64.dmg"
+                if failure == "missing":
+                    release["assets"] = [a for a in release["assets"] if a["name"] != name]
+                elif failure == "corrupt":
+                    downloads[name] += b"corrupt"
+                else:
+                    old = hashlib.sha256(downloads[name]).hexdigest()
+                    downloads[name] = b"changed" + downloads[name]
+                    manifest = manifest.replace(old.encode(), hashlib.sha256(downloads[name]).hexdigest().encode())
+                    for asset in release["assets"]:
+                        if asset["name"] in (name, "SHA256SUMS.txt"):
+                            content = downloads[name] if asset["name"] == name else manifest
+                            asset["digest"] = "sha256:" + hashlib.sha256(content).hexdigest()
+                with self.assertRaises(SystemExit):
+                    run_update(version, release, manifest, downloads)
+                self.assertEqual(before, [p.read_bytes() for p in recipes])
+                self.assertFalse(Path("Formula/open-360-link@1.4.1.rb").exists())
 
     def test_updates_pinned_versions_without_rolling_back_latest(self):
         run_update("1.2.0", *fixture("1.2.0"))
@@ -110,7 +158,7 @@ class PrepareReleaseTests(unittest.TestCase):
                 elif failure == "manifest":
                     manifest += b"\n"
                 else:
-                    release["assets"].pop(1)
+                    release["assets"] = [a for a in release["assets"] if not a["name"].endswith("x86_64.tar.gz")]
                 with self.assertRaises(SystemExit):
                     run_update(version, release, manifest, downloads)
                 self.assertEqual(list(Path("Formula").iterdir()), [])
@@ -131,7 +179,7 @@ class PrepareReleaseTests(unittest.TestCase):
         run_update("1.3.0", *release)
         run_update("--check", *release)
         pinned = Path("Formula/open-360-link@1.3.0.rb")
-        for path in (self.stable, pinned):
+        for path in (self.stable, pinned, self.tools, self.cask):
             original = path.read_text()
             path.write_text(original + "# stale\n")
             with self.assertRaisesRegex(SystemExit, "does not match"):

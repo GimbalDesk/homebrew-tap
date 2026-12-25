@@ -11,7 +11,6 @@ class Open360LinkAT100 < Formula
     on_arm do
       url "https://github.com/GimbalDesk/open-360-link/releases/download/v1.0.0/open-360-link-v1.0.0-macos-arm64.tar.gz"
       sha256 "aea219c55419086d973a09605c6a8078f931ca7963d2072a6732df12e19d0aef"
-      depends_on "ffmpeg"
     end
     on_intel do
       url "https://github.com/GimbalDesk/open-360-link/releases/download/v1.0.0/open-360-link-v1.0.0-macos-x86_64.tar.gz"
@@ -58,7 +57,7 @@ class Open360LinkAT100 < Formula
     <<~EOS
       Launch the controller with:
         open "#{opt_prefix}/Open 360 Link.app"
-      MP4 recording requires FFmpeg with libx264. On Intel, install it separately.
+      To record MP4 video, run `brew install ffmpeg` if needed.
     EOS
   end
 
@@ -76,7 +75,7 @@ class Open360LinkAT100 < Formula
     system "/usr/bin/plutil", "-extract", "NSMicrophoneUsageDescription", "raw", "-o", "/dev/null", plist
     ffmpeg = (app/"Contents/Resources/ffmpeg-path").read.chomp
     assert_equal (formula_opt_bin("ffmpeg")/"ffmpeg").to_s, ffmpeg
-    system ffmpeg, "-version" if Hardware::CPU.arm? || File.executable?(ffmpeg)
+    system ffmpeg, "-version" if File.executable?(ffmpeg)
     if build.stable?
       assert_equal "open-360-link-ctl #{version}", shell_output("#{bin}/open-360-link-ctl --version").strip
       assert_equal "open-360-link-server #{version}", shell_output("#{bin}/open-360-link-server --version").strip
